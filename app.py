@@ -8,8 +8,12 @@ import torch
 from huggingface_hub import hf_hub_download
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-# ---- Pengaturan: ganti dengan repo Hugging Face Anda (atau isi di Secrets: MODEL_SOURCE) ----
-DEFAULT_MODEL = "melatimahardika/goemotions-emoberta-base"
+# ---- Pengaturan: repo model di Hugging Face (bisa ditimpa lewat Secrets, mis. MODEL_BERT) ----
+MODELS = {
+    "EmoBERTa-base": ("MODEL_EMOBERTA", "melatimahardika/goemotions-emoberta-base"),
+    "RoBERTa-base": ("MODEL_ROBERTA", "melatimahardika/goemotions-roberta-base"),
+    "BERT-base": ("MODEL_BERT", "melatimahardika/goemotions-bert-base"),
+}
 MAX_LEN = 64
 
 EMOTIONS = """admiration amusement anger annoyance approval caring confusion curiosity desire
@@ -28,14 +32,15 @@ EXAMPLES = ["Thank you so much, this really made my day!",
             "My dog passed away last week and I miss him."]
 
 
-def source():
+def source(name):
+    key, default = MODELS[name]
     try:
-        return st.secrets["MODEL_SOURCE"]
+        return st.secrets[key]
     except Exception:
-        return os.environ.get("MODEL_SOURCE", DEFAULT_MODEL)
+        return os.environ.get(key, default)
 
 
-@st.cache_resource(show_spinner="Memuat model (pertama kali agak lama)...")
+@st.cache_resource(max_entries=1, show_spinner="Memuat model (pertama kali agak lama)...")
 def load(src):
     tok = AutoTokenizer.from_pretrained(src)
     model = AutoModelForSequenceClassification.from_pretrained(src).float().eval()
@@ -57,13 +62,13 @@ def group_scores(probs, groups):
 
 st.set_page_config(page_title="Deteksi Emosi GoEmotions", page_icon="🎭", layout="centered")
 st.title("🎭 Deteksi Emosi pada Komentar (GoEmotions)")
-st.caption("Klasifikasi emosi multi-label (28 kelas) dengan EmoBERTa-base. Masukkan komentar berbahasa Inggris.")
-
-tok, model, thr_default = load(source())
+st.caption("Klasifikasi emosi multi-label (28 kelas) pada GoEmotions. Pilih model di sidebar, lalu masukkan komentar berbahasa Inggris.")
 
 with st.sidebar:
     st.header("Pengaturan")
-    thr = st.slider("Ambang keputusan (threshold)", 0.05, 0.95, round(thr_default, 2), 0.05,
+    model_name = st.selectbox("Model", list(MODELS), help="Hanya satu model dimuat pada satu waktu.")
+    tok, model, thr_default = load(source(model_name))
+    thr = st.slider("Ambang keputusan (threshold)", 0.05, 0.95, round(thr_default, 2), 0.05, key=f"thr_{model_name}",
                     help="Emosi dengan probabilitas di atas ambang ini dianggap terdeteksi. "
                          "Nilai awal adalah ambang terbaik dari data dev.")
     topn = st.slider("Jumlah emosi pada grafik", 3, 28, 10)
@@ -87,7 +92,7 @@ if st.button("Analisis", type="primary"):
         if not hit:
             hit = [(EMOTIONS[int(probs.argmax())], float(probs.max()))]
             st.info("Tidak ada emosi di atas ambang; ditampilkan emosi dengan probabilitas tertinggi.")
-        st.subheader("Emosi terdeteksi")
+        st.subheader(f"Emosi terdeteksi ({model_name})")
         st.markdown(" ".join(f"`{e}` ({p:.0%})" for e, p in hit))
 
         df = pd.DataFrame({"emosi": EMOTIONS, "probabilitas": probs}).sort_values("probabilitas", ascending=False)
